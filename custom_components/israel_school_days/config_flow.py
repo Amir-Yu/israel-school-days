@@ -38,7 +38,7 @@ from .const import (
     TRACKS,
 )
 from .shahaf import fetch_week, parse_address
-from .shahaf_logic import group_label, groups_in
+from .shahaf_logic import group_label, group_labels
 from .shahaf_parser import ShahafPageError
 
 _LOGGER = logging.getLogger(__name__)
@@ -76,30 +76,30 @@ def _school_fields(defaults: dict[str, Any]) -> dict:
     }
 
 
-async def _check_school(hass, address: str) -> tuple[str | None, list[str]]:
-    """(error key, group keys on the school's timetable this week, or next if this one is empty)."""
+async def _check_school(hass, address: str) -> tuple[str | None, dict[str, str]]:
+    """(error key, group key -> label from this week's timetable, or next week's if this is empty)."""
     try:
         base, cls = parse_address(address)
     except ValueError:
-        return "invalid_address", []
+        return "invalid_address", {}
     try:
-        keys: list[str] = []
+        labels: dict[str, str] = {}
         for week in (0, 1):
-            keys = groups_in(await fetch_week(hass, base, cls, "timetable", week))
-            if keys:
+            labels = group_labels(await fetch_week(hass, base, cls, "timetable", week))
+            if labels:
                 break
     except ShahafPageError as err:
-        return ("wrong_class" if err.reason == "wrong_class" else "cannot_connect"), []
+        return ("wrong_class" if err.reason == "wrong_class" else "cannot_connect"), {}
     except (aiohttp.ClientError, TimeoutError):
-        return "cannot_connect", []
-    return (None, keys) if keys else ("no_lessons", [])
+        return "cannot_connect", {}
+    return (None, labels) if labels else ("no_lessons", {})
 
 
-def _groups_schema(available: list[str], chosen: list[str]) -> vol.Schema:
-    keys = list(dict.fromkeys([*available, *chosen]))  # earlier picks stay listed
+def _groups_schema(available: dict[str, str], chosen: list[str]) -> vol.Schema:
+    labels = {**{k: group_label(k) for k in chosen}, **available}  # earlier picks stay listed
     selector = SelectSelector(
         SelectSelectorConfig(
-            options=[{"value": k, "label": group_label(k)} for k in keys],
+            options=[{"value": k, "label": label} for k, label in labels.items()],
             multiple=True,
             mode=SelectSelectorMode.LIST,
         )
@@ -107,23 +107,23 @@ def _groups_schema(available: list[str], chosen: list[str]) -> vol.Schema:
     return vol.Schema({vol.Required(CONF_GROUPS, default=chosen): selector})
 
 
-async def _validate(hass, user_input: dict[str, Any]) -> tuple[str | None, list[str], dict]:
-    """(error, group keys, cleaned input) for the fields shared by setup and options."""
+async def _validate(hass, user_input: dict[str, Any]) -> tuple[str | None, dict[str, str], dict]:
+    """(error, group labels, cleaned input) for the fields shared by setup and options."""
     school = (user_input.get(CONF_SCHOOL_URL) or "").strip()
     timetable = user_input.get(CONF_TIMETABLE) or ""
     if not school and not timetable:
-        return "timetable_required", [], user_input
+        return "timetable_required", {}, user_input
     cleaned = {k: v for k, v in user_input.items() if k not in (CONF_SCHOOL_URL, CONF_TIMETABLE)}
     if school:
-        error, keys = await _check_school(hass, school)
+        error, labels = await _check_school(hass, school)
         cleaned[CONF_SCHOOL_URL] = school
         if error:
-            return error, [], user_input
+            return error, {}, user_input
     else:
-        keys = []
+        labels = {}
     if timetable:
         cleaned[CONF_TIMETABLE] = timetable
-    return None, keys, cleaned
+    return None, labels, cleaned
 
 
 class IsraelSchoolDaysConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -131,7 +131,7 @@ class IsraelSchoolDaysConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._pending: dict[str, Any] = {}
-        self._available: list[str] = []
+        self._available: dict[str, str] = {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -139,11 +139,11 @@ class IsraelSchoolDaysConfigFlow(ConfigFlow, domain=DOMAIN):
             # The name itself, not slugify(): slugify drops Hebrew letters ("אלי" and "לי" collide).
             await self.async_set_unique_id(user_input[CONF_CHILD_NAME].strip().casefold())
             self._abort_if_unique_id_configured()
-            error, keys, cleaned = await _validate(self.hass, user_input)
+            error, labels, cleaned = await _validate(self.hass, user_input)
             if not error:
                 if not cleaned.get(CONF_SCHOOL_URL):
                     return self.async_create_entry(title=cleaned[CONF_CHILD_NAME], data=cleaned)
-                self._pending, self._available = cleaned, keys
+                self._pending, self._available = cleaned, labels
                 return await self.async_step_groups()
             errors["base"] = error
         defaults = user_input or {}
@@ -177,7 +177,7 @@ class IsraelSchoolDaysConfigFlow(ConfigFlow, domain=DOMAIN):
 class IsraelSchoolDaysOptionsFlow(OptionsFlow):
     def __init__(self) -> None:
         self._pending: dict[str, Any] = {}
-        self._available: list[str] = []
+        self._available: dict[str, str] = {}
 
     @property
     def _current(self) -> dict[str, Any]:
@@ -186,14 +186,14 @@ class IsraelSchoolDaysOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            error, keys, cleaned = await _validate(self.hass, user_input)
+            error, labels, cleaned = await _validate(self.hass, user_input)
             if not error:
                 # "" (not absent) so that a cleared field overrides what the entry was created with.
                 cleaned.setdefault(CONF_SCHOOL_URL, "")
                 cleaned.setdefault(CONF_TIMETABLE, "")
                 if not cleaned[CONF_SCHOOL_URL]:
                     return self.async_create_entry(data={**cleaned, CONF_GROUPS: []})
-                self._pending, self._available = cleaned, keys
+                self._pending, self._available = cleaned, labels
                 return await self.async_step_groups()
             errors["base"] = error
         defaults = {**self._current, **(user_input or {})}

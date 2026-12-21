@@ -5,6 +5,7 @@ from custom_components.israel_school_days.logic import WEEKEND, DayStatus
 from custom_components.israel_school_days.shahaf_logic import (
     apply_ministry,
     build_events,
+    group_labels,
     groups_in,
 )
 from custom_components.israel_school_days.shahaf_parser import parse_week
@@ -106,3 +107,20 @@ def test_short_day_cuts_lessons():
     short = DayStatus("short_day", "צום", time(13, 0), "official")
     kept = apply_ministry(events, lambda day: short)
     assert [e.start.hour for e in kept] == [9]
+
+
+def test_group_labels_tell_parallel_groups_apart():
+    rows = {1: {0: MATH + OTHER, 1: MATH}, 2: {0: MATH}}
+    week = parse_week(page(rows=rows), "7", date(2026, 12, 21))
+    assert group_labels(week) == {
+        "מתמטיקה 3|לוי רון": "מתמטיקה 3 — לוי רון · ח-1 · א׳ 1",
+        "מתמטיקה|כהן דנה": "מתמטיקה — כהן דנה · ח-1 · א׳ 1-2, ב׳ 1",
+    }
+
+
+def test_group_labels_list_each_room_once_and_skip_missing_rooms():
+    mixed = lesson("כימיה", "גל נוי", "מעבדה") + lesson("ספורט", "בר טל", "")
+    rows = {1: {0: mixed}, 3: {2: lesson("כימיה", "גל נוי", "ח-2")}}
+    labels = group_labels(parse_week(page(rows=rows), "7", date(2026, 12, 21)))
+    assert labels["כימיה|גל נוי"] == "כימיה — גל נוי · מעבדה, ח-2 · א׳ 1, ג׳ 3"
+    assert labels["ספורט|בר טל"] == "ספורט — בר טל · א׳ 1"

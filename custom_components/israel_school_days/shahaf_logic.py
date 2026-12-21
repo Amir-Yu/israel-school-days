@@ -37,6 +37,35 @@ def group_label(key: str) -> str:
     return f"{subject} — {teacher}"
 
 
+_DAY_LETTERS = {6: "א׳", 0: "ב׳", 1: "ג׳", 2: "ד׳", 3: "ה׳", 4: "ו׳", 5: "ש׳"}  # by date.weekday()
+
+
+def group_labels(week: Week) -> dict[str, str]:
+    """key -> "subject — teacher · rooms · days and periods", so parallel groups can be told apart."""
+    rooms: dict[str, list[str]] = {}
+    slots: dict[str, list[tuple[date, int]]] = {}
+    for (day, number), cell in sorted(week.cells.items()):
+        for lesson in cell.lessons:
+            if lesson.room and lesson.room not in rooms.setdefault(lesson.key, []):
+                rooms[lesson.key].append(lesson.room)
+            slots.setdefault(lesson.key, []).append((day, number))
+    return {key: _label(key, rooms.get(key, []), found) for key, found in sorted(slots.items())}
+
+
+def _label(key: str, rooms: list[str], slots: list[tuple[date, int]]) -> str:
+    runs: list[list] = []  # [day, first period, last period]
+    for day, number in slots:
+        if runs and runs[-1][0] == day and runs[-1][2] + 1 >= number:
+            runs[-1][2] = max(runs[-1][2], number)
+        else:
+            runs.append([day, number, number])
+    when = ", ".join(
+        f"{_DAY_LETTERS[day.weekday()]} {first}" + (f"-{last}" if last != first else "")
+        for day, first, last in runs
+    )
+    return " · ".join(part for part in (group_label(key), ", ".join(rooms), when) if part)
+
+
 def _teacher(key: str) -> str:
     return key.rsplit("|", 1)[-1]
 

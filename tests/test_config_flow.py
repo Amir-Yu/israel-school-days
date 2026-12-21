@@ -81,6 +81,8 @@ async def test_school_site_replaces_timetable_calendar(hass, aioclient_mock):
     _site(aioclient_mock)
     result = await _submit(hass, SCHOOL_INPUT)
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "groups"
+    (selector,) = result["data_schema"].schema.values()
+    assert selector.config["options"] == [{"value": KEY, "label": "מתמטיקה — כהן דנה · ח-1 · א׳ 1"}]
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"groups": [KEY]})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["groups"] == [KEY] and result["data"]["school_url"] == ADDRESS

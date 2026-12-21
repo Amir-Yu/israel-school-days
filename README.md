@@ -117,7 +117,7 @@ uv venv -p 3.13 .venv && uv pip install -p .venv/bin/python -r requirements_test
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-The decision logic lives in `custom_components/israel_school_days/logic.py` and has no Home Assistant imports. User-facing text lives in `translations/`, not in code.
+The decision logic lives in `logic.py` (vacations), `shahaf_parser.py` (school page to lessons and changes) and `shahaf_logic.py` (lessons to calendar events). None of them import Home Assistant. `shahaf.py` fetches and shares the school pages between children. User-facing text lives in `translations/`, not in code.
 
 `custom_components/israel_school_days/data/school-days.json` is the offline fallback, a copy of `dist/school-days.json` from [israel-school-days-data](https://github.com/Amir-Yu/israel-school-days-data). Refresh it when releasing. Some tests read it, so they follow its contents.
 

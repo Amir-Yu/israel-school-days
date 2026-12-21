@@ -16,9 +16,10 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_LEVEL, CONF_TRACK, DOMAIN
+from .const import CONF_LEVEL, CONF_SCHOOL_URL, CONF_TRACK, DOMAIN
 from .entity import ChildEntity
-from .logic import DayStatus, lessons_for
+from .logic import DayStatus, Lesson, lessons_for
+from .shahaf import ShahafCoordinator, async_get_coordinator
 
 _LOGGER = logging.getLogger(__name__)
 STATES = ["school", "short_day", "no_school", "unknown"]
@@ -29,11 +30,13 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator = hass.data[DOMAIN]["coordinator"]
+    address = {**entry.data, **entry.options}.get(CONF_SCHOOL_URL)
+    shahaf = await async_get_coordinator(hass, address) if address else None
     async_add_entities(
         [
             SchoolDaySensor(coordinator, entry, "school_today", 0),
             SchoolDaySensor(coordinator, entry, "school_tomorrow", 1),
-            TomorrowScheduleSensor(coordinator, entry, "tomorrow_schedule"),
+            TomorrowScheduleSensor(coordinator, entry, "tomorrow_schedule", shahaf),
         ],
         update_before_add=True,
     )
@@ -89,8 +92,15 @@ class SchoolDaySensor(_DateRolloverMixin, SensorEntity):
 class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
     _attr_should_poll = False
 
-    def __init__(self, coordinator, entry: ConfigEntry, key: str) -> None:
+    def __init__(
+        self,
+        coordinator,
+        entry: ConfigEntry,
+        key: str,
+        shahaf: ShahafCoordinator | None = None,
+    ) -> None:
         super().__init__(coordinator, entry, key)
+        self._shahaf = shahaf
         self._attrs: dict[str, Any] = {}
         self._count: int | None = None
         self._ok = False
@@ -98,6 +108,8 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(async_track_time_interval(self.hass, self._refresh, SCHEDULE_REFRESH))
+        if self._shahaf:
+            self.async_on_remove(self._shahaf.async_add_listener(self._refresh))
 
     @callback
     def _refresh(self, _now: datetime | None = None) -> None:
@@ -120,7 +132,7 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
         return self._attrs
 
     async def _events(self, day: date) -> list[dict] | None:
-        if self.hass.states.get(self.timetable) is None:
+        if not self.timetable or self.hass.states.get(self.timetable) is None:
             return None
         start = dt_util.start_of_local_day(day)
         try:
@@ -137,14 +149,7 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
             return None
         return (response or {}).get(self.timetable, {}).get("events", [])
 
-    async def async_update(self) -> None:
-        day = self.tomorrow()
-        events = await self._events(day)
-        if events is None:
-            self._ok, self._count, self._attrs = False, None, {}
-            return
-        status = self.status(day)
-        lessons, notes = lessons_for(events, status, dt_util.get_default_time_zone())
+    def _set(self, lessons: list, notes: list[str], status: DayStatus) -> None:
         self._ok = True
         self._count = len(lessons)
         self._attrs = {
@@ -163,3 +168,40 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
             "notes": notes,
             "status": status.state,
         }
+
+    async def _update_from_site(self, day: date) -> None:
+        shahaf = self._shahaf
+        fetched = {d for pair in (shahaf.data or []) for week in pair for d in week.dates}
+        if (
+            not shahaf.last_update_success
+            or not shahaf.data
+            or (
+                day not in fetched and day.weekday() != 5  # Saturday is not a column on the site
+            )
+        ):
+            self._ok, self._count, self._attrs = False, None, {}
+            return
+        events = [e for e in self.site_events(shahaf) if e.start.date() == day]
+        lessons = [
+            Lesson(e.start, e.end, e.title)
+            for e in events
+            if e.kind in ("lesson", "maybe_cancelled", "exam", "extra")
+        ]
+        notes = [e.title for e in events if e.kind in ("cancelled", "maybe_cancelled", "notice")]
+        for manual in await self._events(day) or []:
+            if "T" not in manual["start"]:
+                notes.append(manual.get("summary") or "")
+        self._set(lessons, notes, self.status(day))
+
+    async def async_update(self) -> None:
+        day = self.tomorrow()
+        if self._shahaf is not None:
+            await self._update_from_site(day)
+            return
+        events = await self._events(day)
+        if events is None:
+            self._ok, self._count, self._attrs = False, None, {}
+            return
+        status = self.status(day)
+        lessons, notes = lessons_for(events, status, dt_util.get_default_time_zone())
+        self._set(lessons, notes, status)

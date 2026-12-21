@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -13,14 +14,20 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_CHILD_NAME,
     CONF_DAYS_PER_WEEK,
+    CONF_GROUPS,
     CONF_LEVEL,
     CONF_OBSERVES_FASTS,
+    CONF_SCHOOL_URL,
     CONF_TIMETABLE,
     CONF_TRACK,
     DOMAIN,
 )
 from .coordinator import SchoolDaysDataCoordinator
 from .logic import NO_DATA, SUMMER, WEEKEND, DayStatus, day_status
+from .shahaf_logic import SchoolEvent, apply_ministry, build_events
+
+if TYPE_CHECKING:
+    from .shahaf import ShahafCoordinator
 
 _REASON_KEYS = (WEEKEND, SUMMER, NO_DATA)
 _REASON_PATH = "component.%s.entity.sensor.school_today.state_attributes.reason.state.%s"
@@ -64,7 +71,22 @@ class ChildEntity(CoordinatorEntity[SchoolDaysDataCoordinator]):
 
     @property
     def timetable(self) -> str:
-        return self.config[CONF_TIMETABLE]
+        """The manual timetable calendar; "" when the child has none."""
+        return self.config.get(CONF_TIMETABLE) or ""
+
+    @property
+    def school_url(self) -> str:
+        """The school's Shahaf class page; "" when the child has none."""
+        return self.config.get(CONF_SCHOOL_URL) or ""
+
+    def site_events(self, shahaf: ShahafCoordinator) -> list[SchoolEvent]:
+        """This and next week's events for the child's groups, with vacations applied."""
+        picked = set(self.config.get(CONF_GROUPS) or [])
+        tz = dt_util.get_default_time_zone()
+        events: list[SchoolEvent] = []
+        for regular, changed in shahaf.data or []:
+            events += build_events(regular, changed, picked, tz)
+        return apply_ministry(events, self.status)
 
     def status(self, day: date) -> DayStatus:
         return day_status(

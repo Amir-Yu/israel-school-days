@@ -9,17 +9,33 @@
           "track": "School system",
           "level": "School level",
           "days_per_week": "School days per week",
+          "school_url": "School page address (Shahaf)",
           "timetable_calendar": "Timetable calendar",
           "observes_fasts": "School ends early on fast days (13:30)"
         },
         "data_description": {
-          "timetable_calendar": "An HA calendar with the child's weekly lessons as recurring events.",
+          "school_url": "Optional. Open your child's class on the school's Shahaf site and paste the address.",
+          "timetable_calendar": "An HA calendar with the child's weekly lessons as recurring events. Optional when a school page address is set.",
           "observes_fasts": "Per the MOE circular, only schools where teachers and students fast end at 13:30."
+        }
+      },
+      "groups": {
+        "title": "Your child's groups",
+        "data": {
+          "groups": "Subjects and teachers"
         }
       }
     },
     "abort": {
       "already_configured": "This child is already set up."
+    },
+    "error": {
+      "timetable_required": "Choose a timetable calendar or enter a school page address.",
+      "invalid_address": "Use an address like https://school.shahaf.site/?cls=7",
+      "cannot_connect": "Could not read the school page.",
+      "wrong_class": "The school site has no class with this number.",
+      "no_lessons": "The school has no lessons published right now. Try again during the school year.",
+      "no_groups": "Choose at least one group."
     }
   },
   "options": {
@@ -30,10 +46,29 @@
           "track": "School system",
           "level": "School level",
           "days_per_week": "School days per week",
+          "school_url": "School page address (Shahaf)",
           "timetable_calendar": "Timetable calendar",
           "observes_fasts": "School ends early on fast days (13:30)"
+        },
+        "data_description": {
+          "school_url": "Optional. Open your child's class on the school's Shahaf site and paste the address.",
+          "timetable_calendar": "An HA calendar with the child's weekly lessons as recurring events. Optional when a school page address is set."
+        }
+      },
+      "groups": {
+        "title": "Your child's groups",
+        "data": {
+          "groups": "Subjects and teachers"
         }
       }
+    },
+    "error": {
+      "timetable_required": "Choose a timetable calendar or enter a school page address.",
+      "invalid_address": "Use an address like https://school.shahaf.site/?cls=7",
+      "cannot_connect": "Could not read the school page.",
+      "wrong_class": "The school site has no class with this number.",
+      "no_lessons": "The school has no lessons published right now. Try again during the school year.",
+      "no_groups": "Choose at least one group."
     }
   },
   "selector": {
@@ -106,7 +141,16 @@
     "calendar": {
       "school_vacations": {
         "name": "School vacations"
+      },
+      "school_lessons": {
+        "name": "School lessons"
       }
+    }
+  },
+  "issues": {
+    "groups_missing": {
+      "title": "{child}: groups no longer on the timetable",
+      "description": "{groups}. Open the integration's options and choose the groups again."
     }
   }
 }

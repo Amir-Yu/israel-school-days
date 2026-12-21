@@ -19,3 +19,5 @@ CONF_OBSERVES_FASTS = "observes_fasts"
 
 TRACKS = ("state", "recognized")
 LEVELS = ("kindergarten", "elementary", "middle", "high")
+CONF_SCHOOL_URL = "school_url"
+CONF_GROUPS = "groups"

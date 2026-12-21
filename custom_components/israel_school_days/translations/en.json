@@ -31,7 +31,7 @@
     },
     "error": {
       "timetable_required": "Choose a timetable calendar or enter a school page address.",
-      "invalid_address": "Use an address like https://school.shahaf.site/?cls=7",
+      "invalid_address": "Paste the full address of the class page on the school's Shahaf site (it contains ?cls=).",
       "cannot_connect": "Could not read the school page.",
       "wrong_class": "The school site has no class with this number.",
       "no_lessons": "The school has no lessons published right now. Try again during the school year.",
@@ -64,7 +64,7 @@
     },
     "error": {
       "timetable_required": "Choose a timetable calendar or enter a school page address.",
-      "invalid_address": "Use an address like https://school.shahaf.site/?cls=7",
+      "invalid_address": "Paste the full address of the class page on the school's Shahaf site (it contains ?cls=).",
       "cannot_connect": "Could not read the school page.",
       "wrong_class": "The school site has no class with this number.",
       "no_lessons": "The school has no lessons published right now. Try again during the school year.",

@@ -34,8 +34,8 @@ async def async_setup_entry(
     shahaf = await async_get_coordinator(hass, address) if address else None
     async_add_entities(
         [
-            SchoolDaySensor(coordinator, entry, "school_today", 0),
-            SchoolDaySensor(coordinator, entry, "school_tomorrow", 1),
+            SchoolDaySensor(coordinator, entry, "school_today", 0, shahaf),
+            SchoolDaySensor(coordinator, entry, "school_tomorrow", 1, shahaf),
             TomorrowScheduleSensor(coordinator, entry, "tomorrow_schedule", shahaf),
         ],
         update_before_add=True,
@@ -60,36 +60,9 @@ class _DateRolloverMixin(ChildEntity):
         self.async_schedule_update_ha_state(True)
 
 
-class SchoolDaySensor(_DateRolloverMixin, SensorEntity):
-    _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = STATES
+class _ScheduleMixin(_DateRolloverMixin):
+    """Reads one day's lessons from the school website, else from the timetable calendar."""
 
-    def __init__(self, coordinator, entry: ConfigEntry, key: str, offset_days: int) -> None:
-        super().__init__(coordinator, entry, key)
-        self._offset = offset_days
-
-    @property
-    def _status(self) -> DayStatus:
-        return self.status(self.today() + timedelta(days=self._offset))
-
-    @property
-    def native_value(self) -> str:
-        return self._status.state
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        s = self._status
-        return {
-            "reason": self.reason_text(s.reason),
-            "reason_key": s.reason_key,
-            "ends_at": _hhmm(s.ends_at),
-            "source": s.source,
-            "track": self.config[CONF_TRACK],
-            "level": self.config[CONF_LEVEL],
-        }
-
-
-class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
     _attr_should_poll = False
 
     def __init__(
@@ -101,9 +74,6 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
     ) -> None:
         super().__init__(coordinator, entry, key)
         self._shahaf = shahaf
-        self._attrs: dict[str, Any] = {}
-        self._count: int | None = None
-        self._ok = False
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -118,18 +88,6 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
     @callback
     def _handle_coordinator_update(self) -> None:
         self._refresh()
-
-    @property
-    def available(self) -> bool:
-        return self._ok
-
-    @property
-    def native_value(self) -> int | None:
-        return self._count
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        return self._attrs
 
     async def _events(self, day: date) -> list[dict] | None:
         if not self.timetable or self.hass.states.get(self.timetable) is None:
@@ -149,6 +107,122 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
             return None
         return (response or {}).get(self.timetable, {}).get("events", [])
 
+    async def _site_schedule(self, day: date) -> tuple[list[Lesson], list[str]] | None:
+        shahaf = self._shahaf
+        fetched = {d for pair in (shahaf.data or []) for week in pair for d in week.dates}
+        if (
+            not shahaf.last_update_success
+            or not shahaf.data
+            or (
+                day not in fetched and day.weekday() != 5  # Saturday is not a column on the site
+            )
+        ):
+            return None
+        events = [e for e in self.site_events(shahaf) if e.start.date() == day]
+        lessons = [
+            Lesson(e.start, e.end, e.title)
+            for e in events
+            if e.kind in ("lesson", "maybe_cancelled", "exam", "extra")
+        ]
+        notes = [e.title for e in events if e.kind in ("cancelled", "maybe_cancelled", "notice")]
+        for manual in await self._events(day) or []:
+            if "T" not in manual["start"]:
+                notes.append(manual.get("summary") or "")
+        return lessons, notes
+
+    async def _schedule(self, day: date) -> tuple[list[Lesson], list[str]] | None:
+        """The day's lessons and notes; None when there is no schedule to read."""
+        if self._shahaf is not None:
+            return await self._site_schedule(day)
+        events = await self._events(day)
+        if events is None:
+            return None
+        return lessons_for(events, self.status(day), dt_util.get_default_time_zone())
+
+
+def _first_start(lessons: list[Lesson]) -> time | None:
+    return min(lesson.start for lesson in lessons).time() if lessons else None
+
+
+def _last_end(lessons: list[Lesson]) -> time | None:
+    return max(lesson.end for lesson in lessons).time() if lessons else None
+
+
+class SchoolDaySensor(_ScheduleMixin, SensorEntity):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATES
+
+    def __init__(
+        self,
+        coordinator,
+        entry: ConfigEntry,
+        key: str,
+        offset_days: int,
+        shahaf: ShahafCoordinator | None = None,
+    ) -> None:
+        super().__init__(coordinator, entry, key, shahaf)
+        self._offset = offset_days
+        self._lessons: list[Lesson] = []
+
+    @property
+    def _day(self) -> date:
+        return self.today() + timedelta(days=self._offset)
+
+    @property
+    def _status(self) -> DayStatus:
+        return self.status(self._day)
+
+    @property
+    def native_value(self) -> str:
+        return self._status.state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        s = self._status
+        lessons = [] if s.state == "no_school" else self._lessons
+        ends_at = _last_end(lessons)
+        if s.ends_at is not None:  # a short day's cut-off caps the last lesson
+            ends_at = min(ends_at or s.ends_at, s.ends_at)
+        return {
+            "reason": self.reason_text(s.reason),
+            "reason_key": s.reason_key,
+            "starts_at": _hhmm(_first_start(lessons)),
+            "ends_at": _hhmm(ends_at),
+            "source": s.source,
+            "track": self.config[CONF_TRACK],
+            "level": self.config[CONF_LEVEL],
+        }
+
+    async def async_update(self) -> None:
+        schedule = await self._schedule(self._day)
+        self._lessons = schedule[0] if schedule else []
+
+
+class TomorrowScheduleSensor(_ScheduleMixin, SensorEntity):
+    def __init__(
+        self,
+        coordinator,
+        entry: ConfigEntry,
+        key: str,
+        shahaf: ShahafCoordinator | None = None,
+    ) -> None:
+        super().__init__(coordinator, entry, key, shahaf)
+        self._attrs: dict[str, Any] = {}
+        self._count: int | None = None
+        self._ok = False
+
+    @property
+    def available(self) -> bool:
+        return self._ok
+
+    @property
+    def native_value(self) -> int | None:
+        return self._count
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self._attrs
+
     def _set(self, lessons: list, notes: list[str], status: DayStatus) -> None:
         self._ok = True
         self._count = len(lessons)
@@ -161,47 +235,16 @@ class TomorrowScheduleSensor(_DateRolloverMixin, SensorEntity):
                 }
                 for lesson in lessons
             ],
-            "first_start": lessons[0].start.strftime("%H:%M") if lessons else None,
-            "last_end": max(lesson.end for lesson in lessons).strftime("%H:%M")
-            if lessons
-            else None,
+            "first_start": _hhmm(_first_start(lessons)),
+            "last_end": _hhmm(_last_end(lessons)),
             "notes": notes,
             "status": status.state,
         }
 
-    async def _update_from_site(self, day: date) -> None:
-        shahaf = self._shahaf
-        fetched = {d for pair in (shahaf.data or []) for week in pair for d in week.dates}
-        if (
-            not shahaf.last_update_success
-            or not shahaf.data
-            or (
-                day not in fetched and day.weekday() != 5  # Saturday is not a column on the site
-            )
-        ):
-            self._ok, self._count, self._attrs = False, None, {}
-            return
-        events = [e for e in self.site_events(shahaf) if e.start.date() == day]
-        lessons = [
-            Lesson(e.start, e.end, e.title)
-            for e in events
-            if e.kind in ("lesson", "maybe_cancelled", "exam", "extra")
-        ]
-        notes = [e.title for e in events if e.kind in ("cancelled", "maybe_cancelled", "notice")]
-        for manual in await self._events(day) or []:
-            if "T" not in manual["start"]:
-                notes.append(manual.get("summary") or "")
-        self._set(lessons, notes, self.status(day))
-
     async def async_update(self) -> None:
         day = self.tomorrow()
-        if self._shahaf is not None:
-            await self._update_from_site(day)
-            return
-        events = await self._events(day)
-        if events is None:
+        schedule = await self._schedule(day)
+        if schedule is None:
             self._ok, self._count, self._attrs = False, None, {}
             return
-        status = self.status(day)
-        lessons, notes = lessons_for(events, status, dt_util.get_default_time_zone())
-        self._set(lessons, notes, status)
+        self._set(*schedule, self.status(day))

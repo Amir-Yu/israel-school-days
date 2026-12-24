@@ -42,7 +42,7 @@ Then add the integration in one click:
 
 | Entity | State | Attributes |
 |---|---|---|
-| `sensor.noa_school_today` | `school` / `short_day` / `no_school` / `unknown` | `reason`, `reason_key`, `ends_at`, `source`, `track`, `level` |
+| `sensor.noa_school_today` | `school` / `short_day` / `no_school` / `unknown` | `reason`, `reason_key`, `starts_at`, `ends_at`, `source`, `track`, `level` |
 | `sensor.noa_school_tomorrow` | same | same |
 | `sensor.noa_tomorrow_schedule` | number of lessons | `lessons` (`start`, `end`, `title`), `first_start`, `last_end`, `notes`, `status` |
 | `calendar.noa_school_vacations` | on during a vacation | vacations and summer, for HA's calendar view |

@@ -144,3 +144,45 @@ async def test_closure_names_pass_through(hass, setup):
     await setup("2026-12-06T20:00:00+02:00")
     attrs = hass.states.get("sensor.noa_school_today").attributes
     assert attrs["reason"] == "חנוכה" and attrs["reason_key"] is None
+
+
+def _times(hass, entity):
+    attrs = hass.states.get(entity).attributes
+    return attrs["starts_at"], attrs["ends_at"]
+
+
+async def test_school_day_sensors_show_start_and_end_from_timetable(hass, setup):
+    await setup("2026-11-09T07:00:00+02:00")  # Monday, a regular day; so is Tuesday
+    assert _times(hass, "sensor.noa_school_today") == ("08:00", "09:45")
+    assert _times(hass, "sensor.noa_school_tomorrow") == ("08:00", "09:45")
+
+
+async def test_no_school_means_no_times(hass, setup):
+    await setup("2026-12-06T20:00:00+02:00")  # Chanukah
+    assert _times(hass, "sensor.noa_school_today") == (None, None)
+
+
+async def test_no_timetable_means_no_times(hass, setup):
+    await setup("2026-11-09T07:00:00+02:00", with_calendar=False)
+    assert _times(hass, "sensor.noa_school_today") == (None, None)
+
+
+@pytest.mark.parametrize(("last_lesson_end", "expected"), [("12:15", "12:00"), ("11:45", "11:45")])
+async def test_short_day_ends_no_later_than_the_cut_off(hass, setup, last_lesson_end, expected):
+    await setup("2027-05-11T07:00:00+03:00")  # Yom HaZikaron: school ends at 12:00
+
+    async def get_events(call):
+        event = {
+            "start": "2027-05-11T11:00:00+03:00",
+            "end": f"2027-05-11T{last_lesson_end}:00+03:00",
+            "summary": "מתמטיקה",
+        }
+        return {"calendar.noa_timetable": {"events": [event]}}
+
+    hass.services.async_register(
+        "calendar", "get_events", get_events, supports_response=SupportsResponse.ONLY
+    )
+    from homeassistant.helpers.entity_component import async_update_entity
+
+    await async_update_entity(hass, "sensor.noa_school_today")
+    assert _times(hass, "sensor.noa_school_today") == ("11:00", expected)

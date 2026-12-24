@@ -175,3 +175,20 @@ async def test_clearing_the_address_in_options_removes_the_calendar(hass, setup)
     )
     await hass.async_block_till_done()
     assert hass.states.get("calendar.noa_school_lessons") is None
+
+
+async def test_school_day_sensors_take_times_from_the_site(hass, setup):
+    await setup()
+    today = hass.states.get("sensor.noa_school_today").attributes
+    assert (today["starts_at"], today["ends_at"]) == ("09:00", "09:45")
+    tomorrow = hass.states.get("sensor.noa_school_tomorrow").attributes
+    assert tomorrow["starts_at"] == "10:00"  # the first period is cancelled
+
+
+async def test_site_down_clears_the_times(hass, setup, aioclient_mock):
+    await setup()
+    _mock_site(aioclient_mock, exc=aiohttp.ClientError())
+    await _refresh(hass)
+    tomorrow = hass.states.get("sensor.noa_school_tomorrow")
+    assert tomorrow.state == "school"  # the Ministry status does not depend on the site
+    assert (tomorrow.attributes["starts_at"], tomorrow.attributes["ends_at"]) == (None, None)
